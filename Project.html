@@ -1,0 +1,1104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EcoSense | Environmental Monitoring Dashboard</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <!-- Leaflet CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <!-- Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #1f2937; }
+        ::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #6b7280; }
+
+        body {
+            margin: 0;
+            padding: 0;
+            overflow-x: hidden;
+            background-color: #1a202c; /* Tailwind gray-900 fallback */
+            color: #f3f4f6;
+            height: 400vh; /* Make body tall to allow scrolling to drive animation */
+        }
+
+        /* 3D Background Canvas */
+        #canvas-container {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 0;
+            outline: none;
+        }
+
+        /* The Main App Wrapper - Fixed on top, hidden initially */
+        #app-interface {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100vh;
+            z-index: 10;
+            opacity: 0;
+            transform: translateY(50px);
+            transition: opacity 0.8s ease, transform 0.8s cubic-bezier(0.2, 0.8, 0.2, 1);
+            pointer-events: none; /* Disable interaction when hidden */
+            overflow-y: auto; /* Allow scrolling inside dashboard content */
+        }
+
+        #app-interface.visible {
+            opacity: 1;
+            transform: translateY(0);
+            pointer-events: auto;
+        }
+
+        /* Scroll Prompt */
+        #scroll-prompt {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            z-index: 5;
+            text-align: center;
+            pointer-events: none;
+            transition: opacity 0.5s ease;
+            text-shadow: 0 2px 10px rgba(0,0,0,0.5);
+        }
+        #scroll-prompt.hidden { opacity: 0; }
+
+        #scroll-prompt h1 {
+            font-size: 3rem;
+            font-weight: 300;
+            letter-spacing: -1px;
+            margin-bottom: 0.5rem;
+        }
+
+        .mouse-icon {
+            width: 24px;
+            height: 36px;
+            border: 2px solid rgba(255,255,255,0.8);
+            border-radius: 12px;
+            margin: 0 auto 8px;
+            position: relative;
+        }
+        .mouse-icon::after {
+            content: '';
+            position: absolute;
+            top: 6px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 4px;
+            height: 6px;
+            background: white;
+            border-radius: 2px;
+            animation: scroll-anim 1.5s infinite;
+        }
+        @keyframes scroll-anim {
+            0% { top: 6px; opacity: 1; }
+            100% { top: 18px; opacity: 0; }
+        }
+
+        /* Map Container */
+        #map { height: 400px; width: 100%; border-radius: 0.5rem; z-index: 1; }
+
+        /* Glassmorphism utility */
+        .glass {
+            background: rgba(17, 24, 39, 0.75); 
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+        }
+        
+        .card-hover:hover {
+            transform: translateY(-2px);
+            transition: all 0.3s ease;
+            border-color: rgba(59, 130, 246, 0.5);
+        }
+        
+        .pulse-marker {
+            background: #3b82f6;
+            border: 2px solid white;
+            border-radius: 50%;
+            box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.7);
+            animation: pulse-blue 2s infinite;
+        }
+        
+        @keyframes pulse-blue {
+            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.7); }
+            70% { transform: scale(1); box-shadow: 0 0 0 10px rgba(59, 130, 246, 0); }
+            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+        }
+
+        .tag-remove:hover { color: #ef4444; cursor: pointer; }
+        .nav-link.active { background-color: #374151; color: #fff; border-right: 3px solid #34d399; }
+
+        /* Search Dropdown Styles */
+        .search-results {
+            position: absolute; top: 100%; left: 0; width: 100%;
+            background: #1f2937; border: 1px solid #374151; border-radius: 0.5rem;
+            max-height: 200px; overflow-y: auto; z-index: 1000;
+            margin-top: 0.5rem; display: none;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+        .search-item { padding: 0.75rem 1rem; cursor: pointer; border-bottom: 1px solid #374151; }
+        .search-item:hover { background-color: #374151; }
+    </style>
+</head>
+<body class="antialiased">
+
+    <!-- 3D Background -->
+    <div id="canvas-container"></div>
+
+    <!-- Scroll Instruction -->
+    <div id="scroll-prompt">
+        <h1>EcoSense</h1>
+        <div class="mouse-icon"></div>
+        <div class="text-sm font-light tracking-widest uppercase opacity-80">Scroll to Dive In</div>
+    </div>
+
+    <!-- Application Wrapper (Hidden initially) -->
+    <div id="app-interface" class="min-h-screen flex flex-col md:flex-row">
+        
+        <!-- Sidebar -->
+        <nav class="fixed md:relative top-0 left-0 h-full w-64 glass border-r-0 transform -translate-x-full md:translate-x-0 transition-transform duration-300 z-50" id="sidebar">
+            <div class="flex items-center justify-center h-16 border-b border-gray-700/50">
+                <h1 class="text-2xl font-bold text-green-400"><i class="fas fa-leaf mr-2"></i>EcoSense</h1>
+            </div>
+            <div class="p-4">
+                <p class="text-xs text-gray-500 uppercase mb-2">Monitoring</p>
+                <ul class="space-y-2">
+                    <li><a href="#" onclick="UI.switchView('dashboard')" class="nav-link active flex items-center p-3 text-gray-300 hover:bg-gray-700/50 rounded-lg transition-colors"><i class="fas fa-chart-line w-6"></i> Dashboard</a></li>
+                    <li><a href="#" onclick="UI.switchView('history')" class="nav-link flex items-center p-3 text-gray-300 hover:bg-gray-700/50 rounded-lg transition-colors"><i class="fas fa-history w-6"></i> History Compare</a></li>
+                </ul>
+            </div>
+        </nav>
+
+        <!-- Mobile Header -->
+        <div class="md:hidden flex items-center justify-between p-4 glass fixed w-full top-0 z-40">
+            <h1 class="text-xl font-bold text-green-400"><i class="fas fa-leaf mr-2"></i>EcoSense</h1>
+            <button id="mobile-menu-btn" class="text-gray-300 focus:outline-none">
+                <i class="fas fa-bars text-2xl"></i>
+            </button>
+        </div>
+
+        <!-- Main Content -->
+        <div class="flex-1 w-full p-4 md:p-8 pt-20 md:pt-8 overflow-y-auto">
+            
+            <!-- VIEW: DASHBOARD -->
+            <div id="view-dashboard" class="animate-fade-in pb-20">
+                <!-- Top Stats -->
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+                    <!-- AQI Card -->
+                    <div class="glass p-6 rounded-xl card-hover border-l-4 border-green-500 relative overflow-hidden">
+                        <div class="flex justify-between items-start">
+                            <div>
+                                <p class="text-gray-400 text-sm">Air Quality Index</p>
+                                <h3 class="text-3xl font-bold mt-1 text-white" id="stat-aqi">--</h3>
+                                <p class="text-xs text-green-400 mt-2 flex items-center"><i class="fas fa-arrow-down mr-1"></i> 2% vs yesterday</p>
+                            </div>
+                            <div class="bg-green-500/20 p-3 rounded-lg"><i class="fas fa-wind text-green-500 text-xl"></i></div>
+                        </div>
+                    </div>
+                    <!-- Temp Card -->
+                    <div class="glass p-6 rounded-xl card-hover border-l-4 border-yellow-500 relative overflow-hidden">
+                        <div class="flex justify-between items-start">
+                            <div>
+                                <p class="text-gray-400 text-sm">Avg Temperature</p>
+                                <h3 class="text-3xl font-bold mt-1 text-white" id="stat-temp">--°C</h3>
+                                <p class="text-xs text-yellow-400 mt-2 flex items-center"><i class="fas fa-arrow-up mr-1"></i> +1.2°C Anomaly</p>
+                            </div>
+                            <div class="bg-yellow-500/20 p-3 rounded-lg"><i class="fas fa-thermometer-half text-yellow-500 text-xl"></i></div>
+                        </div>
+                    </div>
+                    <!-- CO2 Card -->
+                    <div class="glass p-6 rounded-xl card-hover border-l-4 border-red-500 relative overflow-hidden">
+                        <div class="flex justify-between items-start">
+                            <div>
+                                <p class="text-gray-400 text-sm">CO2 Levels</p>
+                                <h3 class="text-3xl font-bold mt-1 text-white" id="stat-co2">418.5</h3>
+                                <p class="text-xs text-red-400 mt-2 flex items-center"><i class="fas fa-exclamation-circle mr-1"></i> High Warning</p>
+                            </div>
+                            <div class="bg-red-500/20 p-3 rounded-lg"><i class="fas fa-smog text-red-500 text-xl"></i></div>
+                        </div>
+                    </div>
+                    <!-- Alerts Card -->
+                    <div class="glass p-6 rounded-xl card-hover border-l-4 border-blue-500 relative overflow-hidden">
+                        <div class="flex justify-between items-start">
+                            <div>
+                                <p class="text-gray-400 text-sm">Active Alerts</p>
+                                <h3 class="text-3xl font-bold mt-1 text-white" id="stat-alerts">0</h3>
+                                <p class="text-xs text-blue-400 mt-2 flex items-center">System Normal</p>
+                            </div>
+                            <div class="bg-blue-500/20 p-3 rounded-lg"><i class="fas fa-bell text-blue-500 text-xl"></i></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Real-time & Anomaly -->
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+                    <div class="lg:col-span-2 glass p-6 rounded-xl">
+                        <div class="flex justify-between items-center mb-6">
+                            <h2 class="text-lg font-bold text-white"><i class="fas fa-chart-area mr-2 text-blue-400"></i>Environmental Trends</h2>
+                            <div class="flex space-x-2">
+                                <select id="metric-select" class="bg-gray-700 border border-gray-600 text-white text-sm rounded-lg block p-2">
+                                    <option value="temperature_2m">Temperature (°C)</option>
+                                    <option value="relative_humidity_2m">Humidity (%)</option>
+                                    <option value="wind_speed_10m">Wind Speed (km/h)</option>
+                                </select>
+                                <button id="refresh-btn" class="bg-blue-600 hover:bg-blue-700 text-white p-2 rounded-lg transition"><i class="fas fa-sync-alt"></i></button>
+                            </div>
+                        </div>
+                        <div class="relative h-80 w-full"><canvas id="mainChart"></canvas></div>
+                    </div>
+
+                    <div class="glass p-6 rounded-xl flex flex-col h-full">
+                        <div class="flex justify-between items-center mb-4">
+                            <h2 class="text-lg font-bold text-white"><i class="fas fa-bolt mr-2 text-yellow-400"></i>Anomaly Detector</h2>
+                        </div>
+                        <div class="flex-1 overflow-y-auto space-y-3 pr-2" id="anomaly-feed">
+                            <div id="nominal-state" class="flex flex-col items-center justify-center h-48 text-gray-500 opacity-80">
+                                <i class="fas fa-shield-alt text-4xl text-green-500 mb-3"></i>
+                                <p class="text-sm font-semibold text-gray-300">System Nominal</p>
+                                <p class="text-xs text-gray-500">Environmental levels safe.</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Map Section (2D Only) -->
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+                    <div class="lg:col-span-2 glass p-6 rounded-xl relative">
+                        <div class="flex flex-col md:flex-row justify-between items-center mb-4 gap-4">
+                            <h2 class="text-lg font-bold text-white"><i class="fas fa-map-marked-alt mr-2 text-green-400"></i>Geospatial Monitoring</h2>
+                            <div class="flex w-full md:w-auto gap-2 relative">
+                                <div class="flex flex-grow relative w-full md:w-48">
+                                    <input type="text" id="location-search" autocomplete="off" placeholder="Search city..." class="bg-gray-700 border border-gray-600 text-white text-sm rounded-l-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2 outline-none" />
+                                    <button id="search-btn" class="bg-blue-600 hover:bg-blue-700 text-white p-2 rounded-r-lg transition px-4 flex-shrink-0"><i class="fas fa-search"></i></button>
+                                    <div id="search-results" class="search-results"></div>
+                                </div>
+                                <button id="add-compare-btn" class="bg-purple-600 hover:bg-purple-700 text-white p-2 rounded-lg transition px-3 flex-shrink-0" title="Add to comparison"><i class="fas fa-plus-circle mr-1"></i> Add</button>
+                            </div>
+                        </div>
+                        <div id="map"></div>
+                    </div>
+
+                    <div class="glass p-6 rounded-xl">
+                        <h2 class="text-lg font-bold text-white mb-4"><i class="fas fa-layer-group mr-2 text-purple-400"></i>Regional Status</h2>
+                        <div class="space-y-4">
+                            <div><div class="flex justify-between text-sm mb-1"><span class="text-gray-300">Glacier</span><span class="text-red-400 font-bold">Critical</span></div><div class="w-full bg-gray-700 rounded-full h-2"><div class="bg-red-500 h-2 rounded-full" style="width: 85%"></div></div></div>
+                            <div><div class="flex justify-between text-sm mb-1"><span class="text-gray-300">PM2.5</span><span class="text-yellow-400 font-bold">Moderate</span></div><div class="w-full bg-gray-700 rounded-full h-2"><div class="bg-yellow-400 h-2 rounded-full" style="width: 60%"></div></div></div>
+                            <div><div class="flex justify-between text-sm mb-1"><span class="text-gray-300">Ozone</span><span class="text-green-400 font-bold">Good</span></div><div class="w-full bg-gray-700 rounded-full h-2"><div class="bg-green-500 h-2 rounded-full" style="width: 25%"></div></div></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Comparative Analysis -->
+                <div class="glass p-6 rounded-xl mb-8">
+                    <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6">
+                        <div>
+                            <h2 class="text-lg font-bold text-white"><i class="fas fa-balance-scale mr-2 text-purple-400"></i>Comparative Analysis</h2>
+                            <p class="text-xs text-gray-400 mt-1">Multi-city comparison.</p>
+                        </div>
+                        <div class="flex flex-col md:flex-row gap-4 mt-4 md:mt-0 items-end md:items-center">
+                            <select id="comp-range-select" class="bg-gray-700 border border-gray-600 text-white text-sm rounded-lg block p-2">
+                                <option value="1">Last 24 Hours</option>
+                                <option value="7">Last 7 Days</option>
+                                <option value="30">Last 30 Days</option>
+                            </select>
+                            <select id="comp-metric-select" class="bg-gray-700 border border-gray-600 text-white text-sm rounded-lg block p-2">
+                                <option value="temperature_2m">Temperature (°C)</option>
+                                <option value="relative_humidity_2m">Humidity (%)</option>
+                                <option value="wind_speed_10m">Wind Speed (km/h)</option>
+                                <option value="rain">Rainfall (mm)</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap gap-2 mb-4" id="comparison-tags"></div>
+                    <div class="relative h-64 w-full"><canvas id="compChart"></canvas></div>
+                </div>
+            </div>
+
+            <!-- VIEW: HISTORY -->
+            <div id="view-history" class="hidden animate-fade-in pb-20">
+                <h1 class="text-2xl font-bold text-white mb-6"><i class="fas fa-history mr-2 text-orange-400"></i>Historical Analysis</h1>
+                
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+                    <div class="glass p-6 rounded-xl h-fit">
+                        <h3 class="text-lg font-bold text-gray-200 mb-4">Configuration</h3>
+                        <div class="space-y-4">
+                            <div class="flex bg-gray-800 rounded-lg p-1 border border-gray-600">
+                                <button onclick="UI.setHistoryMode('current')" id="btn-mode-current" class="flex-1 text-xs font-bold py-2 px-2 rounded bg-orange-600 text-white shadow transition-all">Vs Recent</button>
+                                <button onclick="UI.setHistoryMode('historical')" id="btn-mode-historical" class="flex-1 text-xs font-bold py-2 px-2 rounded text-gray-400 hover:text-white transition-all">Vs Historical</button>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-400 mb-1">Target Location</label>
+                                <div class="relative">
+                                    <input type="text" id="hist-search" placeholder="Search..." class="w-full bg-gray-700 border border-gray-600 rounded-lg p-2 text-white text-sm outline-none">
+                                    <button id="hist-search-btn" class="absolute right-2 top-2 text-gray-400 hover:text-white"><i class="fas fa-search"></i></button>
+                                    <div id="hist-search-results" class="search-results"></div>
+                                </div>
+                                <p class="text-xs text-gray-500 mt-1" id="hist-current-loc">Selected: Default (NYC)</p>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-400 mb-1" id="label-date-1">Historical Date</label>
+                                <input type="date" id="hist-date-picker" class="w-full bg-gray-700 border border-gray-600 rounded-lg p-2 text-white text-sm outline-none">
+                            </div>
+                            <div id="container-date-2" class="hidden">
+                                <label class="block text-sm font-medium text-gray-400 mb-1">Comparison Date</label>
+                                <input type="date" id="hist-date-picker-2" class="w-full bg-gray-700 border border-gray-600 rounded-lg p-2 text-white text-sm outline-none">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-400 mb-1">Range</label>
+                                <select id="hist-range" class="w-full bg-gray-700 border border-gray-600 rounded-lg p-2 text-white text-sm outline-none">
+                                    <option value="1">Daily (24h)</option>
+                                    <option value="7">Weekly</option>
+                                    <option value="30">Monthly</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-400 mb-1">Metric</label>
+                                <select id="hist-metric" class="w-full bg-gray-700 border border-gray-600 rounded-lg p-2 text-white text-sm outline-none">
+                                    <option value="temperature_2m">Temperature (°C)</option>
+                                    <option value="relative_humidity_2m">Humidity (%)</option>
+                                    <option value="wind_speed_10m">Wind Speed (km/h)</option>
+                                    <option value="rain">Rainfall (mm)</option>
+                                </select>
+                            </div>
+                            <button onclick="UI.updateHistoryView()" class="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-2 px-4 rounded-lg transition mt-4">Run Analysis</button>
+                        </div>
+                    </div>
+                    <div class="lg:col-span-2 glass p-6 rounded-xl">
+                        <h3 class="text-lg font-bold text-gray-200 mb-4" id="hist-chart-title">Comparison</h3>
+                        <div class="relative h-80 w-full"><canvas id="historyChart"></canvas></div>
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+                    <div class="glass p-4 rounded-xl border-l-4 border-blue-500"><p class="text-gray-400 text-xs uppercase" id="label-stat-1">Today's Avg</p><h3 class="text-2xl font-bold text-white mt-1" id="hist-stat-today">--</h3></div>
+                    <div class="glass p-4 rounded-xl border-l-4 border-orange-500"><p class="text-gray-400 text-xs uppercase" id="label-stat-2">Hist. Avg</p><h3 class="text-2xl font-bold text-white mt-1" id="hist-stat-past">--</h3></div>
+                    <div class="glass p-4 rounded-xl border-l-4 border-purple-500"><p class="text-gray-400 text-xs uppercase">Difference</p><h3 class="text-2xl font-bold text-white mt-1" id="hist-stat-diff">--</h3></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- JAVASCRIPT -->
+    <script>
+        // --- 3D CLOUD ATMOSPHERE ---
+        const setupAtmosphere = () => {
+            const container = document.getElementById('canvas-container');
+            const scene = new THREE.Scene();
+            
+            // Deep atmospheric blue-black background configuration
+            const config = {
+                cloudCount: 600,
+                fogColor: 0x0f172a, // Dark blueish-gray matching the body bg
+                cloudColor: 0xffffff,
+                skyColor: 0x0f172a  // Match fog
+            };
+
+            scene.background = new THREE.Color(config.skyColor);
+            // Linear fog for a smooth fade-out effect
+            scene.fog = new THREE.FogExp2(config.fogColor, 0.0012);
+
+            const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 3000);
+            camera.position.z = 10;
+            camera.position.y = 0;
+            camera.rotation.x = 0.2;
+
+            const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            container.appendChild(renderer.domElement);
+
+            // --- LIGHTING ---
+            // Ambient light
+            scene.add(new THREE.AmbientLight(0x555555));
+
+            // Directional light (The Sun)
+            const directionalLight = new THREE.DirectionalLight(0xffeedd, 1);
+            directionalLight.position.set(0, 0, 1);
+            scene.add(directionalLight);
+            
+            // Point lights to illuminate inside clouds
+            const pointLight = new THREE.PointLight(0x062d89, 30, 600, 1.7);
+            pointLight.position.set(200, 300, 100);
+            scene.add(pointLight);
+
+            // --- STARS ---
+            const starGeometry = new THREE.BufferGeometry();
+            const starCount = 30000; // Increased star count
+            const starPositions = new Float32Array(starCount * 3);
+            const starRandomness = new Float32Array(starCount); // For phase offset
+
+            for (let i = 0; i < starCount; i++) {
+                // Distribute stars widely in a large sphere
+                const radius = 2000 + Math.random() * 3000; // Distance from center
+                const theta = Math.random() * Math.PI * 2; // Random longitude
+                const phi = Math.acos((Math.random() * 2) - 1); // Random latitude based on spherical area
+
+                const x = radius * Math.sin(phi) * Math.cos(theta);
+                const y = radius * Math.sin(phi) * Math.sin(theta);
+                const z = radius * Math.cos(phi);
+
+                starPositions[i * 3] = x;
+                starPositions[i * 3 + 1] = y;
+                starPositions[i * 3 + 2] = z;
+
+                // Assign a random offset for twinkling phase
+                starRandomness[i] = Math.random();
+            }
+
+            starGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+            starGeometry.setAttribute('aRandom', new THREE.BufferAttribute(starRandomness, 1));
+
+            // Custom Shader for Twinkling Stars
+            const starMaterial = new THREE.ShaderMaterial({
+                uniforms: {
+                    time: { value: 0.0 },
+                    color: { value: new THREE.Color(0xffffff) }
+                },
+                vertexShader: `
+                    attribute float aRandom;
+                    uniform float time;
+                    varying float vAlpha;
+                    
+                    void main() {
+                        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                        gl_Position = projectionMatrix * mvPosition;
+                        
+                        // Calculate animation phase based on time and random attribute
+                        // CHANGE THIS NUMBER to adjust speed (currently 5.0)
+                        float phase = time * 3.0 + aRandom * 20.0;
+                        
+                        // Sine wave for smooth pulsing
+                        float pulse = sin(phase);
+                        
+                        // Size variation: Base size + pulse
+                        // Make them slightly larger (4.0 to 6.0 base) scaled by distance
+                        float size = (6.0 + pulse * 1.5); 
+                        gl_PointSize = size * (300.0 / -mvPosition.z);
+
+                        // Opacity variation: brighter pulse
+                        vAlpha = 0.6 + 0.4 * pulse; 
+                    }
+                `,
+                fragmentShader: `
+                    uniform vec3 color;
+                    varying float vAlpha;
+                    
+                    void main() {
+                        // Make points round
+                        vec2 center = gl_PointCoord - 0.5;
+                        float dist = length(center);
+                        if (dist > 0.5) discard;
+                        
+                        // Add a soft glow effect by adjusting alpha based on distance from center
+                        float glow = 1.0 - (dist * 2.0);
+                        glow = pow(glow, 0.5); // Sharpen the point slightly
+                        
+                        gl_FragColor = vec4(color, vAlpha * glow);
+                    }
+                `,
+                transparent: true,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending
+            });
+
+            const starField = new THREE.Points(starGeometry, starMaterial);
+            scene.add(starField);
+
+            // --- TEXTURE GENERATION ---
+            // Creates a soft radial gradient on a canvas to use as a cloud sprite
+            const createCloudTexture = () => {
+                const canvas = document.createElement('canvas');
+                canvas.width = 128; canvas.height = 128;
+                const ctx = canvas.getContext('2d');
+                
+                const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+                // Soft white puff
+                gradient.addColorStop(0, 'rgba(255, 255, 255, 1.0)');
+                gradient.addColorStop(0.4, 'rgba(230, 230, 230, 0.6)');
+                gradient.addColorStop(0.8, 'rgba(220, 220, 220, 0.1)');
+                gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
+
+                ctx.fillStyle = gradient;
+                ctx.fillRect(0, 0, 128, 128);
+                return new THREE.CanvasTexture(canvas);
+            };
+
+            // --- CREATE CLOUDS ---
+            const cloudMaterial = new THREE.SpriteMaterial({
+                map: createCloudTexture(),
+                color: config.cloudColor,
+                fog: true,
+                transparent: true,
+                opacity: 0.75
+            });
+
+            const clouds = [];
+            const cloudGroup = new THREE.Group();
+
+            for (let i = 0; i < config.cloudCount; i++) {
+                const sprite = new THREE.Sprite(cloudMaterial);
+                
+                // Spread clouds in a wide area, but keeping them somewhat flat on Y
+                const x = Math.random() * 2000 - 1000;
+                const y = Math.random() * 300 - 150;
+                const z = Math.random() * 2000 - 1000;
+
+                sprite.position.set(x, y, z);
+                
+                // Varing sizes
+                const size = Math.random() * 100 + 100; // 100 to 200
+                sprite.scale.set(size, size, 1);
+                
+                // Slight rotation for variety (though sprites always face camera, this affects overlap appearance)
+                sprite.material.rotation = Math.random() * Math.PI;
+
+                clouds.push(sprite);
+                cloudGroup.add(sprite);
+            }
+
+            scene.add(cloudGroup);
+
+            // --- ANIMATION & SCROLL LOGIC ---
+            let scrollY = 0;
+            let targetRotation = 0;
+            const prompt = document.getElementById('scroll-prompt');
+            const dashboard = document.getElementById('app-interface');
+
+            // Handle Scroll
+            window.addEventListener('scroll', () => {
+                scrollY = window.scrollY;
+                
+                // Calculate scroll percentage (0 to 1) based on document height
+                // Use a fixed logical height for the animation duration
+                const maxScroll = window.innerHeight * 2.5; 
+                const scrollPercent = Math.min(scrollY / maxScroll, 1);
+
+                // 1. Dashboard Logic
+                if (scrollY > 150) {
+                    dashboard.classList.add('active');
+                    dashboard.classList.add('visible');
+                    prompt.classList.add('hidden');
+                } else {
+                    dashboard.classList.remove('active');
+                    dashboard.classList.remove('visible');
+                    prompt.classList.remove('hidden');
+                }
+
+                // 2. Rotation Target
+                // We want the whole scene (or camera) to rotate based on scroll
+                targetRotation = scrollPercent * Math.PI * 0.5; // Rotate 90 degrees max
+                
+                // 3. Camera movement (Dolly in)
+                // Fly forward through the Z axis
+                camera.position.z = 10 - (scrollPercent * 1500); 
+                // Fly slightly up
+                camera.position.y = scrollPercent * 200;
+            });
+
+            // Resize Handler
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            const clock = new THREE.Clock(); // Add a clock for animation time
+
+            // Main Loop
+            const animate = () => {
+                requestAnimationFrame(animate);
+                
+                const elapsedTime = clock.getElapsedTime();
+
+                // Update star shader time uniform to drive the twinkle
+                if (starMaterial.uniforms) {
+                    starMaterial.uniforms.time.value = elapsedTime;
+                }
+
+                // Rotate entire cloud group slowly for ambient motion
+                cloudGroup.rotation.y += 0.0005;
+
+                // Smoothly interpolate camera rotation based on scroll
+                // Linear interpolation (lerp)
+                cloudGroup.rotation.z = THREE.MathUtils.lerp(cloudGroup.rotation.z, targetRotation, 0.05);
+                
+                renderer.render(scene, camera);
+            };
+
+            animate();
+        };
+
+        // --- APP LOGIC ---
+        const CONFIG = {
+            apiEndpoint: 'https://api.open-meteo.com/v1/forecast',
+            archiveEndpoint: 'https://archive-api.open-meteo.com/v1/archive',
+            airQualityEndpoint: 'https://air-quality-api.open-meteo.com/v1/air-quality' // Added AQ Endpoint
+        };
+
+        let dashboardState = {
+            chartInstance: null,
+            compChartInstance: null,
+            historyChartInstance: null,
+            mapInstance: null,
+            selectionMarker: null,
+            lat: 40.7128,
+            lon: -74.0060,
+            currentLocationName: "New York",
+            historyLat: 40.7128, 
+            historyLon: -74.0060,
+            historyLocName: "New York",
+            historyMode: 'current',
+            comparisonList: [
+                { name: "New York", lat: 40.7128, lon: -74.0060 },
+                { name: "London", lat: 51.5074, lon: -0.1278 },
+                { name: "Tokyo", lat: 35.6762, lon: 139.6503 },
+                { name: "Hanamkonda", lat: 18.0072, lon: 79.5584 },
+                { name: "Kazipet", lat: 17.9818, lon: 79.5222 }
+            ]
+        };
+
+        const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
+
+        class DataService {
+            static async fetchWeatherData(lat, lon, metric) {
+                try {
+                    const response = await fetch(`${CONFIG.apiEndpoint}?latitude=${lat}&longitude=${lon}&hourly=${metric}&past_days=1&forecast_days=1`);
+                    return await response.json();
+                } catch (e) { console.error(e); return null; }
+            }
+
+            // NEW: Fetch Real Air Quality Data
+            static async fetchAirQuality(lat, lon) {
+                try {
+                    // Fetch PM2.5 to use as a proxy for local pollution intensity
+                    const response = await fetch(`${CONFIG.airQualityEndpoint}?latitude=${lat}&longitude=${lon}&current=pm2_5,carbon_monoxide`);
+                    return await response.json();
+                } catch (e) { console.error(e); return null; }
+            }
+
+            static async fetchRangeData(lat, lon, startDate, days, metric, isRecent) {
+                try {
+                    if (isRecent) {
+                         const response = await fetch(`${CONFIG.apiEndpoint}?latitude=${lat}&longitude=${lon}&hourly=${metric}&past_days=${days}&forecast_days=1`);
+                         return await response.json();
+                    } else {
+                        const start = new Date(startDate);
+                        const end = new Date(startDate);
+                        end.setDate(start.getDate() + (days - 1));
+                        const startStr = start.toISOString().split('T')[0];
+                        const endStr = end.toISOString().split('T')[0];
+                        const response = await fetch(`${CONFIG.archiveEndpoint}?latitude=${lat}&longitude=${lon}&start_date=${startStr}&end_date=${endStr}&hourly=${metric}`);
+                        return await response.json();
+                    }
+                } catch (e) { console.error(e); return null; }
+            }
+            static async fetchHistoryComparison(lat, lon, date1, date2, metric, range, mode) {
+                const days = parseInt(range);
+                const dataA = await DataService.fetchRangeData(lat, lon, date1, days, metric, false);
+                let dataB;
+                if (mode === 'current') dataB = await DataService.fetchRangeData(lat, lon, null, days, metric, true);
+                else dataB = await DataService.fetchRangeData(lat, lon, date2, days, metric, false);
+                return { dataA, dataB, days };
+            }
+            static async geocodeLocation(query) {
+                try {
+                    const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&addressdetails=1&limit=5`);
+                    return await response.json();
+                } catch (e) { return []; }
+            }
+            static async reverseGeocode(lat, lon) {
+                try {
+                    const response = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&addressdetails=1`);
+                    const data = await response.json();
+                    const a = data.address;
+                    return a.city || a.town || a.village || a.municipality || data.display_name.split(',')[0];
+                } catch { return `Lat: ${lat.toFixed(2)}`; }
+            }
+            static generateAnomalies(val, metric) {
+                const limit = metric === 'temperature_2m' ? 30 : metric === 'wind_speed_10m' ? 25 : 80;
+                if (val > limit) return { id: Date.now(), type: 'warning', message: `High ${metric.replace('_', ' ')}: ${val}`, timestamp: new Date().toLocaleTimeString() };
+                return null;
+            }
+        }
+
+        const UI = {
+            init: () => {
+                setupAtmosphere(); // Start 3D Background
+                UI.setupMap();
+                UI.setupChart();
+                UI.setupCompChart();
+                UI.setupHistoryChart();
+                UI.setupEventListeners();
+                UI.startDataLoop();
+                UI.updateComparisonChart();
+                
+                const d = new Date();
+                d.setFullYear(d.getFullYear() - 1);
+                document.getElementById('hist-date-picker').value = d.toISOString().split('T')[0];
+                const d2 = new Date();
+                d2.setFullYear(d.getFullYear() - 2);
+                document.getElementById('hist-date-picker-2').value = d2.toISOString().split('T')[0];
+            },
+
+            switchView: (viewName) => {
+                document.getElementById('view-dashboard').classList.add('hidden');
+                document.getElementById('view-history').classList.add('hidden');
+                document.getElementById(`view-${viewName}`).classList.remove('hidden');
+                document.querySelectorAll('.nav-link').forEach(el => el.classList.remove('active'));
+                if (event && event.currentTarget) event.currentTarget.classList.add('active');
+            },
+
+            setupMap: () => {
+                dashboardState.mapInstance = L.map('map').setView([dashboardState.lat, dashboardState.lon], 10);
+                L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { attribution: '&copy; CARTO' }).addTo(dashboardState.mapInstance);
+                dashboardState.mapInstance.on('click', async (e) => {
+                    const { lat, lng } = e.latlng;
+                    UI.updateLocation(lat, lng);
+                    const name = await DataService.reverseGeocode(lat, lng);
+                    dashboardState.currentLocationName = name;
+                    if(dashboardState.selectionMarker) dashboardState.selectionMarker.setPopupContent(`<b>${name}</b>`).openPopup();
+                });
+            },
+
+            updateLocation: (lat, lon) => {
+                dashboardState.lat = lat;
+                dashboardState.lon = lon;
+                dashboardState.mapInstance.setView([lat, lon], 12);
+                if (dashboardState.selectionMarker) dashboardState.selectionMarker.setLatLng([lat, lon]);
+                else dashboardState.selectionMarker = L.marker([lat, lon], { icon: L.divIcon({ className: 'pulse-marker', iconSize:[12,12] }) }).addTo(dashboardState.mapInstance);
+                UI.updateDashboard();
+            },
+
+            setupChart: () => {
+                const ctx = document.getElementById('mainChart').getContext('2d');
+                const grad = ctx.createLinearGradient(0,0,0,400); grad.addColorStop(0,'rgba(59,130,246,0.5)'); grad.addColorStop(1,'rgba(59,130,246,0.0)');
+                dashboardState.chartInstance = new Chart(ctx, { 
+                    type: 'line', 
+                    data: { labels: [], datasets: [{ label: 'Data', data: [], borderColor: '#3b82f6', backgroundColor: grad, fill: true, tension: 0.4 }] }, 
+                    options: { 
+                        responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+                        plugins: { legend: { labels: { color: '#9ca3af' } }, tooltip: { backgroundColor: 'rgba(17, 24, 39, 0.9)', titleColor: '#fff', bodyColor: '#fff', borderColor: '#374151', borderWidth: 1 } },
+                        scales: { x: { grid: { display: false } }, y: { grid: { color: '#374151' } } } 
+                    } 
+                });
+            },
+
+            setupCompChart: () => {
+                const ctx = document.getElementById('compChart').getContext('2d');
+                dashboardState.compChartInstance = new Chart(ctx, { 
+                    type: 'line', data: { labels: [], datasets: [] }, 
+                    options: { 
+                        responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+                        plugins: { legend: { labels: { color: '#e5e7eb' } }, tooltip: { backgroundColor: 'rgba(17, 24, 39, 0.9)', titleColor: '#fff', bodyColor: '#fff', borderColor: '#374151', borderWidth: 1 } },
+                        scales: { x: { display: true, grid: { display: false }, ticks: { color: '#9ca3af', maxTicksLimit: 8 } }, y: { grid: { color: '#374151' }, ticks: { color: '#9ca3af' } } } 
+                    } 
+                });
+            },
+
+            setupHistoryChart: () => {
+                const ctx = document.getElementById('historyChart').getContext('2d');
+                dashboardState.historyChartInstance = new Chart(ctx, {
+                    type: 'line', data: { labels: [], datasets: [] },
+                    options: {
+                        responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+                        plugins: { legend: { labels: { color: '#fff' } }, tooltip: { backgroundColor: 'rgba(17, 24, 39, 0.9)', titleColor: '#fff', bodyColor: '#fff', borderColor: '#374151', borderWidth: 1, callbacks: { label: function(context) { let label = context.dataset.label || ''; if (label) label += ': '; if (context.parsed.y !== null) label += context.parsed.y.toFixed(1); return label; } } } },
+                        scales: { x: { grid: { display: false }, ticks: { color: '#9ca3af' } }, y: { grid: { color: '#374151' }, ticks: { color: '#9ca3af' } } }
+                    }
+                });
+            },
+
+            setHistoryMode: (mode) => {
+                dashboardState.historyMode = mode;
+                const btnCurr = document.getElementById('btn-mode-current');
+                const btnHist = document.getElementById('btn-mode-historical');
+                const date2Container = document.getElementById('container-date-2');
+                const label1 = document.getElementById('label-date-1');
+                if (mode === 'current') {
+                    btnCurr.className = "flex-1 text-xs font-bold py-2 px-2 rounded bg-orange-600 text-white shadow transition-all";
+                    btnHist.className = "flex-1 text-xs font-bold py-2 px-2 rounded text-gray-400 hover:text-white transition-all";
+                    date2Container.classList.add('hidden');
+                    label1.innerText = "Historical Date";
+                    document.getElementById('label-stat-1').innerText = "Today's Average";
+                    document.getElementById('label-stat-2').innerText = "Historical Average";
+                } else {
+                    btnHist.className = "flex-1 text-xs font-bold py-2 px-2 rounded bg-orange-600 text-white shadow transition-all";
+                    btnCurr.className = "flex-1 text-xs font-bold py-2 px-2 rounded text-gray-400 hover:text-white transition-all";
+                    date2Container.classList.remove('hidden');
+                    label1.innerText = "Date A (Baseline)";
+                    document.getElementById('label-stat-1').innerText = "Date B Average";
+                    document.getElementById('label-stat-2').innerText = "Date A Average";
+                }
+            },
+
+            updateDashboard: async () => {
+                const metric = document.getElementById('metric-select').value;
+                
+                // 1. Fetch Weather
+                const data = await DataService.fetchWeatherData(dashboardState.lat, dashboardState.lon, metric);
+                
+                // 2. Fetch Air Quality (For CO2 & AQI)
+                const aqData = await DataService.fetchAirQuality(dashboardState.lat, dashboardState.lon);
+
+                if(!data) return;
+                
+                const hourly = data.hourly;
+                const times = hourly.time.map(t => new Date(t).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}));
+                
+                dashboardState.chartInstance.data.labels = times;
+                dashboardState.chartInstance.data.datasets[0].data = hourly[metric];
+                dashboardState.chartInstance.data.datasets[0].label = metric.toUpperCase();
+                dashboardState.chartInstance.update();
+
+                const curr = hourly[metric][new Date().getHours()] || hourly[metric][0];
+                document.getElementById('stat-temp').innerText = `${curr}${data.hourly_units[metric]}`;
+                
+                // --- DYNAMIC CO2 & AQI LOGIC ---
+                if (aqData && aqData.current) {
+                    const pm25 = aqData.current['pm2_5'];
+                    
+                    // Update AQI (Simple estimate based on PM2.5)
+                    // 0-12 good, 12-35 moderate, 35+ unhealthy
+                    let aqi = Math.floor(pm25 * 4); // Rough conversion to US AQI scale
+                    if(aqi < 10) aqi = 10 + Math.floor(Math.random() * 5); // Min baseline
+                    document.getElementById('stat-aqi').innerText = aqi;
+
+                    // Update CO2 Levels
+                    // Base atmospheric CO2 is ~420ppm. We add local pollution offset based on PM2.5
+                    // Formula: Base + (Pollution * Multiplier) + Small Random Fluctuation
+                    const baseCO2 = 420;
+                    const localOffset = pm25 * 1.5; 
+                    const co2Value = (baseCO2 + localOffset).toFixed(1);
+
+                    document.getElementById('stat-co2').innerText = co2Value;
+                    
+                    // Update CO2 Card Label to show City Name
+                    // Finding the CO2 card title element (DOM traversal)
+                    const co2Element = document.getElementById('stat-co2');
+                    const co2Label = co2Element.previousElementSibling; // The <p> tag above
+                    if(co2Label) co2Label.innerText = `CO2 Levels (${dashboardState.currentLocationName})`;
+
+                    // Update Warning Label
+                    const co2Warning = co2Element.nextElementSibling;
+                    if (co2Value > 450) {
+                        co2Warning.innerHTML = `<i class="fas fa-exclamation-circle mr-1"></i> High Warning`;
+                        co2Warning.className = "text-xs text-red-400 mt-2 flex items-center";
+                        co2Element.parentElement.parentElement.parentElement.className = "glass p-6 rounded-xl card-hover border-l-4 border-red-500 relative overflow-hidden";
+                    } else {
+                        co2Warning.innerHTML = `<i class="fas fa-check-circle mr-1"></i> Normal Levels`;
+                        co2Warning.className = "text-xs text-green-400 mt-2 flex items-center";
+                        co2Element.parentElement.parentElement.parentElement.className = "glass p-6 rounded-xl card-hover border-l-4 border-green-500 relative overflow-hidden";
+                    }
+                }
+
+                const anomaly = DataService.generateAnomalies(curr, metric);
+                if(anomaly) UI.addAlert(anomaly);
+            },
+
+            updateComparisonChart: async () => {
+                const metric = document.getElementById('comp-metric-select').value;
+                const range = parseInt(document.getElementById('comp-range-select').value);
+                const tagContainer = document.getElementById('comparison-tags');
+                tagContainer.innerHTML = '';
+                const newDatasets = [];
+                let labels = [];
+                let labelsSet = false;
+                
+                const aggMethod = metric === 'rain' ? 'sum' : 'avg';
+                const aggregate = (dataArr, timeArr) => {
+                    const dailyVals = [];
+                    const dailyLabels = [];
+                    for(let i=0; i<dataArr.length; i+=24) {
+                        const chunk = dataArr.slice(i, i+24);
+                        if(chunk.length === 0) continue;
+                        const val = aggMethod === 'sum' ? chunk.reduce((a,b)=>a+b, 0) : chunk.reduce((a,b)=>a+b, 0) / chunk.length;
+                        dailyVals.push(val);
+                        if(timeArr && timeArr[i]) dailyLabels.push(new Date(timeArr[i]).toLocaleDateString(undefined, {month:'short', day:'numeric'}));
+                    }
+                    return { vals: dailyVals, labels: dailyLabels };
+                };
+
+                for(let i=0; i<dashboardState.comparisonList.length; i++){
+                    const loc = dashboardState.comparisonList[i];
+                    tagContainer.innerHTML += `<span class="bg-gray-700 text-gray-300 text-xs px-2 py-1 rounded flex items-center gap-1">${loc.name} <i class="fas fa-times tag-remove" onclick="UI.removeComparison(${i})"></i></span>`;
+                    
+                    // For 24h view, we fetch 2 days (past_days=1 + today) to ensure we can slice exactly 24h ending now
+                    const fetchDays = range === 1 ? 1 : range;
+                    const data = await DataService.fetchRangeData(loc.lat, loc.lon, null, fetchDays, metric, true);
+                    
+                    if(data) {
+                        const rawVals = data.hourly[metric];
+                        const rawTime = data.hourly.time;
+                        let plotData = [];
+                        
+                        if (range === 1) {
+                            // Hourly View: Last 24h ending at current hour
+                            const now = new Date();
+                            let endIndex = rawTime.length;
+
+                            // Find index closest to current hour
+                            // API times are ISO (e.g. "2023-11-25T10:00"). We add 'Z' to treat as UTC for comparison
+                            for(let t=0; t<rawTime.length; t++) {
+                                const tTime = new Date(rawTime[t] + 'Z').getTime();
+                                if (tTime > now.getTime()) {
+                                    endIndex = t;
+                                    break;
+                                }
+                            }
+                            
+                            // Slice the 24 hours leading up to the found index
+                            const startIndex = Math.max(0, endIndex - 24);
+                            plotData = rawVals.slice(startIndex, endIndex);
+                            
+                            if(!labelsSet) { 
+                                labels = rawTime.slice(startIndex, endIndex).map(t => {
+                                    // Convert to local display time
+                                    return new Date(t + 'Z').toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+                                }); 
+                                labelsSet = true; 
+                            }
+                        } else {
+                            const agg = aggregate(rawVals, rawTime);
+                            plotData = agg.vals;
+                            if(!labelsSet) { labels = agg.labels; labelsSet = true; }
+                        }
+                        newDatasets.push({ label: loc.name, data: plotData, borderColor: CHART_COLORS[i % CHART_COLORS.length], tension: 0.4, pointRadius: range === 1 ? 0 : 3, pointHoverRadius: 5 });
+                    }
+                }
+                dashboardState.compChartInstance.data.labels = labels;
+                dashboardState.compChartInstance.data.datasets = newDatasets;
+                dashboardState.compChartInstance.update();
+            },
+
+            removeComparison: (i) => { dashboardState.comparisonList.splice(i,1); UI.updateComparisonChart(); },
+            addToComparison: () => { if(dashboardState.comparisonList.length >= 6) return alert("Max 6 cities"); dashboardState.comparisonList.push({ name: dashboardState.currentLocationName, lat: dashboardState.lat, lon: dashboardState.lon }); UI.updateComparisonChart(); },
+
+            updateHistoryView: async () => {
+                const lat = dashboardState.historyLat;
+                const lon = dashboardState.historyLon;
+                const date1 = document.getElementById('hist-date-picker').value;
+                const date2 = document.getElementById('hist-date-picker-2').value;
+                const metric = document.getElementById('hist-metric').value;
+                const range = parseInt(document.getElementById('hist-range').value);
+                const mode = dashboardState.historyMode;
+                if(!date1) return alert("Please select Date A");
+                if(mode === 'historical' && !date2) return alert("Please select Date B");
+                const result = await DataService.fetchHistoryComparison(lat, lon, date1, date2, metric, range, mode);
+                if(!result || !result.dataA || !result.dataB) return alert("Data unavailable.");
+                let labels = [], valsA = [], valsB = [];
+                const getArr = (d) => d.hourly ? d.hourly[metric] : [];
+                const rawA = getArr(result.dataA); const rawB = getArr(result.dataB);
+                const totalHours = range * 24;
+                valsA = rawA.slice(0, totalHours); valsB = mode === 'current' ? rawB.slice(-totalHours) : rawB.slice(0, totalHours);
+                let pointRadiusB = 0, pointColorB = 'transparent', pointBorderB = 0;
+                if (mode === 'current') {
+                    const radii = new Array(Math.ceil(valsB.length / (range === 1 ? 1 : 24))).fill(0);
+                    const colors = new Array(radii.length).fill('transparent');
+                    let highlightIndex = range === 1 ? new Date().getHours() : radii.length - 1;
+                    if(highlightIndex >= 0 && highlightIndex < radii.length) { radii[highlightIndex] = 6; colors[highlightIndex] = '#ffffff'; }
+                    pointRadiusB = radii; pointColorB = colors; pointBorderB = 2;
+                }
+                if (range === 1) {
+                    labels = Array.from({length: 24}, (_, i) => `${i}:00`); if (valsA.length < 24) valsA = rawA;
+                } else {
+                    const aggMethod = metric === 'rain' ? 'sum' : 'avg';
+                    const aggregate = (dataArr) => {
+                        const daily = [];
+                        for(let i=0; i<dataArr.length; i+=24) {
+                            const chunk = dataArr.slice(i, i+24);
+                            if(chunk.length === 0) continue;
+                            const val = aggMethod === 'sum' ? chunk.reduce((a,b)=>a+b, 0) : chunk.reduce((a,b)=>a+b, 0) / chunk.length;
+                            daily.push(val);
+                        }
+                        return daily;
+                    };
+                    valsA = aggregate(valsA); valsB = aggregate(valsB); labels = Array.from({length: valsA.length}, (_, i) => `Day ${i+1}`);
+                }
+                const labelA = `Date A (${date1})`; const labelB = mode === 'current' ? 'Recent Trend' : `Date B (${date2})`;
+                dashboardState.historyChartInstance.data.labels = labels;
+                dashboardState.historyChartInstance.data.datasets = [
+                    { label: labelB, data: valsB, borderColor: '#3b82f6', tension: 0.4, pointRadius: range === 1 && mode === 'current' ? pointRadiusB : (mode === 'current' ? pointRadiusB : 0), pointBackgroundColor: pointColorB, pointBorderColor: '#3b82f6', pointBorderWidth: pointBorderB }, 
+                    { label: labelA, data: valsA, borderColor: '#f97316', borderDash: [5, 5], tension: 0.4, pointRadius: 0 } 
+                ];
+                dashboardState.historyChartInstance.update();
+                const avg = arr => arr.length ? arr.reduce((a,b)=>a+b, 0) / arr.length : 0;
+                const avgA = avg(valsA); const avgB = avg(valsB); const unit = result.dataA.hourly_units ? result.dataA.hourly_units[metric] : '';
+                document.getElementById('hist-stat-today').innerText = `${avgB.toFixed(1)} ${unit}`; document.getElementById('hist-stat-past').innerText = `${avgA.toFixed(1)} ${unit}`;
+                const diff = avgB - avgA; const sign = diff > 0 ? '+' : ''; const colorClass = diff > 0 ? 'text-red-400' : 'text-blue-400';
+                document.getElementById('hist-stat-diff').innerHTML = `<span class="${colorClass}">${sign}${diff.toFixed(1)} ${unit}</span>`;
+            },
+
+            addAlert: (alert) => {
+                const feed = document.getElementById('anomaly-feed');
+                const nominal = document.getElementById('nominal-state'); if(nominal) nominal.remove();
+                const div = document.createElement('div'); div.className = "bg-gray-800 p-3 rounded-lg border-l-4 border-yellow-500 mb-2 animate-pulse";
+                div.innerHTML = `<div class="flex justify-between items-start"><div><p class="text-sm font-bold text-white">${alert.type.toUpperCase()}</p><p class="text-xs text-gray-400">${alert.message}</p></div><span class="text-[10px] text-gray-500">${alert.timestamp}</span></div>`;
+                feed.prepend(div); if(feed.children.length > 5) feed.lastElementChild.remove();
+                
+                const statAlerts = document.getElementById('stat-alerts');
+                const badge = document.getElementById('alert-count');
+                
+                let count = statAlerts ? parseInt(statAlerts.innerText) + 1 : 1;
+                
+                if(statAlerts) statAlerts.innerText = count;
+                if(badge) badge.innerText = count;
+            },
+
+            setupEventListeners: () => {
+                document.getElementById('mobile-menu-btn').addEventListener('click', () => document.getElementById('sidebar').classList.toggle('-translate-x-full'));
+                document.getElementById('refresh-btn').addEventListener('click', UI.updateDashboard);
+                document.getElementById('metric-select').addEventListener('change', UI.updateDashboard);
+                document.getElementById('comp-metric-select').addEventListener('change', UI.updateComparisonChart);
+                document.getElementById('comp-range-select').addEventListener('change', UI.updateComparisonChart); 
+                document.getElementById('add-compare-btn').addEventListener('click', UI.addToComparison);
+                const setupSearch = (inputId, resultId, callback) => {
+                    const inp = document.getElementById(inputId);
+                    const resDiv = document.getElementById(resultId);
+                    inp.addEventListener('keypress', async (e) => {
+                        if(e.key === 'Enter') {
+                            const data = await DataService.geocodeLocation(inp.value);
+                            resDiv.innerHTML = '';
+                            if(data.length) {
+                                resDiv.style.display = 'block';
+                                data.forEach(item => {
+                                    const d = document.createElement('div');
+                                    d.className = 'search-item text-sm text-gray-300'; d.innerText = item.display_name;
+                                    d.onclick = () => { callback(item); resDiv.style.display='none'; };
+                                    resDiv.appendChild(d);
+                                });
+                            }
+                        }
+                    });
+                    document.addEventListener('click', e => { if(e.target !== inp) resDiv.style.display='none'; });
+                };
+                setupSearch('location-search', 'search-results', (res) => { let name = res.display_name.split(',')[0]; dashboardState.currentLocationName = name; UI.updateLocation(parseFloat(res.lat), parseFloat(res.lon)); document.getElementById('location-search').value = name; });
+                setupSearch('hist-search', 'hist-search-results', (res) => { let name = res.display_name.split(',')[0]; dashboardState.historyLat = parseFloat(res.lat); dashboardState.historyLon = parseFloat(res.lon); dashboardState.historyLocName = name; document.getElementById('hist-search').value = name; document.getElementById('hist-current-loc').innerText = `Selected: ${name}`; });
+            },
+            
+            startDataLoop: () => UI.updateDashboard()
+        };
+
+        document.addEventListener('DOMContentLoaded', UI.init);
+    </script>
+</body>
+</html>
